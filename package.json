@@ -1,0 +1,14 @@
+{
+  "name": "browser-code-editor",
+  "version": "1.0.0",
+  "description": "VS Code style browser editor with keyboard handling",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}

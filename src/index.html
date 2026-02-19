@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Browser Code Editor</title>
+  <style>
+    body {
+      margin: 0;
+      display: flex;
+      height: 100vh;
+      font-family: monospace;
+    }
+
+    [data-test-id="editor-container"] {
+      width: 70%;
+      padding: 10px;
+      border-right: 2px solid #ccc;
+    }
+
+    [data-test-id="editor-input"] {
+      width: 100%;
+      height: 100%;
+      resize: none;
+      font-size: 14px;
+      padding: 10px;
+      box-sizing: border-box;
+    }
+
+    [data-test-id="event-dashboard"] {
+      width: 30%;
+      padding: 10px;
+      overflow-y: auto;
+      background: #f7f7f7;
+    }
+
+    [data-test-id="event-log-list"] {
+      font-size: 12px;
+    }
+
+    [data-test-id="event-log-entry"] {
+      padding: 4px;
+      border-bottom: 1px solid #ddd;
+    }
+  </style>
+</head>
+<body>
+
+  <div data-test-id="editor-container">
+    <textarea
+      data-test-id="editor-input"
+      spellcheck="false"
+    ></textarea>
+  </div>
+
+  <div data-test-id="event-dashboard">
+    <h3>Event Dashboard</h3>
+    <div data-test-id="event-log-list"></div>
+  </div>
+
+    <script>
+    const editor = document.querySelector('[data-test-id="editor-input"]');
+    const logList = document.querySelector('[data-test-id="event-log-list"]');
+
+    let undoStack = [""];
+    let redoStack = [];
+    let chordActive = false;
+    let chordTimer = null;
+    let highlightCallCount = 0;
+    let highlightTimer = null;
+
+    function logEvent(message) {
+        const entry = document.createElement("div");
+        entry.setAttribute("data-test-id", "event-log-entry");
+        entry.textContent = message;
+        logList.prepend(entry);
+    }
+
+    function saveState(newValue) {
+        undoStack.push(newValue);
+        redoStack = [];
+    }
+
+    function undo() {
+        if (undoStack.length > 1) {
+        const current = undoStack.pop();
+        redoStack.push(current);
+        editor.value = undoStack[undoStack.length - 1];
+        }
+    }
+
+    function redo() {
+        if (redoStack.length > 0) {
+        const value = redoStack.pop();
+        undoStack.push(value);
+        editor.value = value;
+        }
+    }
+
+    function runSyntaxHighlight() {
+        highlightCallCount++;
+    }
+
+    function debounceHighlight() {
+        if (highlightTimer !== null) {
+            clearTimeout(highlightTimer);
+        }
+
+        highlightTimer = setTimeout(() => {
+            runSyntaxHighlight();
+            highlightTimer = null;
+        }, 300);
+    }
+
+
+    editor.addEventListener("input", () => {
+        saveState(editor.value);
+        debounceHighlight();
+        logEvent(`input | value: ${editor.value}`);
+    });
+
+    editor.addEventListener("keydown", (e) => {
+        logEvent(`keydown | key: ${e.key}`);
+
+        const isModifier = e.ctrlKey || e.metaKey;
+        // TAB INDENT
+        if (e.key === "Tab") {
+        e.preventDefault();
+
+        const start = editor.selectionStart;
+        const end = editor.selectionEnd;
+        const value = editor.value;
+
+        const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+
+        // Shift + Tab (Outdent)
+        if (e.shiftKey) {
+            if (value.substring(lineStart, lineStart + 2) === "  ") {
+            editor.value =
+                value.substring(0, lineStart) +
+                value.substring(lineStart + 2);
+
+            editor.selectionStart = editor.selectionEnd = start - 2;
+            }
+        } else {
+            // Normal Tab (Indent)
+            editor.value =
+            value.substring(0, lineStart) +
+            "  " +
+            value.substring(lineStart);
+
+            editor.selectionStart = editor.selectionEnd = start + 2;
+        }
+
+        saveState(editor.value);
+        return;
+        }
+
+        // ENTER AUTO-INDENT
+        if (e.key === "Enter") {
+        e.preventDefault();
+
+        const start = editor.selectionStart;
+        const value = editor.value;
+
+        const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+        const currentLine = value.substring(lineStart, start);
+
+        const indentMatch = currentLine.match(/^(\s+)/);
+        const indent = indentMatch ? indentMatch[1] : "";
+
+        const newText =
+            value.substring(0, start) +
+            "\n" +
+            indent +
+            value.substring(start);
+
+        editor.value = newText;
+
+        const newCursorPos = start + 1 + indent.length;
+        editor.selectionStart = editor.selectionEnd = newCursorPos;
+
+        saveState(editor.value);
+        return;
+        }    
+
+
+        // TOGGLE COMMENT (Ctrl+/ or Cmd+/)
+        if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+        e.preventDefault();
+
+        const start = editor.selectionStart;
+        const value = editor.value;
+
+        const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+        const lineEnd =
+            value.indexOf("\n", start) === -1
+            ? value.length
+            : value.indexOf("\n", start);
+
+        const line = value.substring(lineStart, lineEnd);
+
+        let newLine;
+
+        if (line.startsWith("// ")) {
+            newLine = line.substring(3);
+        } else {
+            newLine = "// " + line;
+        }
+
+        editor.value =
+            value.substring(0, lineStart) +
+            newLine +
+            value.substring(lineEnd);
+
+        editor.selectionStart = editor.selectionEnd = start;
+        saveState(editor.value);
+
+        return;
+        }
+
+        // CHORD: Ctrl+K then Ctrl+C
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+
+        chordActive = true;
+
+        if (chordTimer) clearTimeout(chordTimer);
+
+        chordTimer = setTimeout(() => {
+            chordActive = false;
+        }, 2000);
+
+        logEvent("Chord: First key (Ctrl+K)");
+        return;
+        }
+
+        if (chordActive && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+
+        chordActive = false;
+        clearTimeout(chordTimer);
+
+        logEvent("Action: Chord Success");
+        return;
+        }
+        
+        // SAVE
+        if (isModifier && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        logEvent("Action: Save");
+        return;
+        }
+
+        // UNDO
+        if (isModifier && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+        logEvent("Action: Undo");
+        return;
+        }
+
+        // REDO
+        if (isModifier && e.key.toLowerCase() === "z" && e.shiftKey) {
+        e.preventDefault();
+        redo();
+        logEvent("Action: Redo");
+        return;
+        }
+    });
+
+    editor.addEventListener("compositionstart", (e) => {
+        logEvent("compositionstart");
+    });
+
+    editor.addEventListener("compositionupdate", (e) => {
+        logEvent("compositionupdate");
+    });
+
+    editor.addEventListener("compositionend", (e) => {
+        logEvent("compositionend");
+    });
+
+
+    window.getEditorState = function () {
+        return {
+        content: editor.value,
+        historySize: undoStack.length
+        };
+    };
+
+    window.getHighlightCallCount = function () {
+        return highlightCallCount;
+    };
+    </script>
+
+
+
+</body>
+</html>
